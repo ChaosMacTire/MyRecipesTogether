@@ -9,6 +9,8 @@ export default function AdminPanel({ currentUser, onClose }) {
   const [updating, setUpdating] = useState({});
   const [activeTab, setActiveTab] = useState('users');
   const [feedbacks, setFeedbacks] = useState([]);
+  const [deletingFeedbackId, setDeletingFeedbackId] = useState(null);
+  const [clearingFeedback, setClearingFeedback] = useState(false);
 
   // Scroll lock
   useEffect(() => {
@@ -37,22 +39,65 @@ export default function AdminPanel({ currentUser, onClose }) {
   };
 
   const loadFeedback = async () => {
-    const { data } = await supabase
-      .from('feedback')
-      .select('*')
-      .order('created_at', { ascending: false });
-    setFeedbacks(data || []);
+    try {
+      const { data, error } = await supabase
+        .from('feedback')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      setFeedbacks(data || []);
+    } catch (error) {
+      console.error('Failed to load feedback:', error);
+      alert('Failed to load feedback: ' + error.message);
+    }
   };
 
   const deleteFeedback = async (id) => {
-    await supabase.from('feedback').delete().eq('id', id);
-    loadFeedback(); // Refresh list after deletion
+    if (!id) return;
+    setDeletingFeedbackId(id);
+    try {
+      const { data, error } = await supabase
+        .from('feedback')
+        .delete()
+        .eq('id', id)
+        .select();
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error('No feedback row was deleted. Check your Supabase Row Level Security (RLS) DELETE policy on the feedback table.');
+      }
+      setFeedbacks(prev => prev.filter(fb => fb.id !== id));
+    } catch (error) {
+      console.error('Failed to delete feedback:', error);
+      alert('Failed to delete feedback: ' + error.message);
+    } finally {
+      setDeletingFeedbackId(null);
+    }
   };
 
   const clearAllFeedback = async () => {
-    if (window.confirm('Delete all feedback? This cannot be undone.')) {
-      await supabase.from('feedback').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+    if (!window.confirm('Delete all feedback? This cannot be undone.')) return;
+    setClearingFeedback(true);
+    try {
+      const ids = feedbacks.map(fb => fb.id).filter(Boolean);
+      if (ids.length === 0) {
+        setFeedbacks([]);
+        return;
+      }
+      const { data, error } = await supabase
+        .from('feedback')
+        .delete()
+        .in('id', ids)
+        .select();
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error('No feedback rows were deleted. Check your Supabase Row Level Security (RLS) DELETE policy on the feedback table.');
+      }
       setFeedbacks([]);
+    } catch (error) {
+      console.error('Failed to clear feedback:', error);
+      alert('Failed to clear feedback: ' + error.message);
+    } finally {
+      setClearingFeedback(false);
     }
   };
 
@@ -163,7 +208,14 @@ export default function AdminPanel({ currentUser, onClose }) {
                           </div>
                           <p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{fb.feedback}</p>
                         </div>
-                        <button onClick={() => deleteFeedback(fb.id)} className="text-gray-300 dark:text-gray-600 hover:text-red-500 p-1 flex-shrink-0" title="Delete"><Trash2 size={14} /></button>
+                        <button
+                          onClick={() => deleteFeedback(fb.id)}
+                          disabled={deletingFeedbackId === fb.id}
+                          className="text-gray-300 dark:text-gray-600 hover:text-red-500 disabled:opacity-50 p-1 flex-shrink-0"
+                          title="Delete"
+                        >
+                          {deletingFeedbackId === fb.id ? <Loader className="animate-spin" size={14} /> : <Trash2 size={14} />}
+                        </button>
                       </div>
                       <div className="flex justify-between text-xs text-gray-400 dark:text-gray-500 mt-2">
                         <span>{fb.user_name || fb.user_email || 'Anonymous'}</span>
@@ -177,7 +229,13 @@ export default function AdminPanel({ currentUser, onClose }) {
             {feedbacks.length > 0 && (
               <div className="px-6 py-3 border-t dark:border-gray-700 flex-shrink-0 bg-gray-50 dark:bg-gray-800 flex justify-between items-center">
                 <p className="text-xs text-gray-500 dark:text-gray-400">{feedbacks.length} feedback submissions</p>
-                <button onClick={clearAllFeedback} className="text-xs text-red-500 hover:text-red-700 flex items-center gap-1"><Trash2 size={12} /> Clear All</button>
+                <button
+                  onClick={clearAllFeedback}
+                  disabled={clearingFeedback}
+                  className="text-xs text-red-500 hover:text-red-700 disabled:opacity-50 flex items-center gap-1"
+                >
+                  {clearingFeedback ? <Loader className="animate-spin" size={12} /> : <Trash2 size={12} />} Clear All
+                </button>
               </div>
             )}
           </>
